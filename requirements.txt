@@ -2,18 +2,18 @@
 --extra-index-url https://download.pytorch.org/whl/cu130
 torch==2.14.1+cu130
 
-diffusers
-transformers
-accelerate
-safetensors
-sentencepiece
-protobuf
-huggingface-hub
-hf-xet
+diffusers==0.43.0
+transformers==5.27.1
+accelerate==1.16.0
+safetensors==0.8.0
+sentencepiece==0.2.3
+protobuf==7.37.0
+huggingface-hub==2.7.0
+hf-xet==1.8.2
 aura-sr==0.0.4
 
-numpy
-scipy  # LMSDiscreteScheduler (K_LMS, the default scheduler)
-Pillow
-pydantic>=2
+numpy==2.5.4
+scipy==1.18.1  # LMSDiscreteScheduler (K_LMS, the default scheduler)
+Pillow==13.0.0
+pydantic==2.14.4
 python-logging-loki==0.3.1

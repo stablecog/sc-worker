@@ -242,6 +242,7 @@ cmd_deploy() {
   say "▶ building the router ($short)"
   (cd router && SC_VERSION=$short cargo build --release --locked --quiet)
 
+  sudo install -d -o stablecog -g stablecog "$SC_HOME/releases" "$SC_HOME/venvs" "$SC_HOME/bin" "$RUN"
   reqhash=$(sha256sum requirements.txt | cut -c1-16)
   venv=$SC_HOME/venvs/$reqhash
   if ! sudo test -d "$venv"; then
@@ -266,7 +267,6 @@ cmd_deploy() {
     sudo mv "$rel.tmp" "$rel"
   fi
 
-  sudo install -d -o stablecog -g stablecog "$SC_HOME/bin" "$RUN"
   sudo install -o stablecog -g stablecog -m 755 deploy/sc-run "$SC_HOME/bin/sc-run"
   sudo install -m 755 deploy/scctl /usr/local/bin/scctl
   for u in deploy/*.service; do
