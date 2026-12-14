@@ -30,7 +30,7 @@ from modelserver import fastload
 from modelserver.config import PREPARED_DIR
 from modelserver.images import download_and_fit_image
 from modelserver.inputs import PredictInput
-from modelserver.models.base import Model, generators
+from modelserver.models.base import Model, generator
 
 log = logging.getLogger(__name__)
 
@@ -103,28 +103,30 @@ class _SDModel(Model):
         if self.swap_scheduler:
             pipe.scheduler = SCHEDULERS[inp.scheduler].from_config(self.scheduler_config)
 
-        out = pipe(
-            prompt=prompt,
-            negative_prompt=negative,
-            guidance_scale=inp.guidance_scale,
-            generator=generators(seed, n),
-            num_images_per_prompt=n,
-            num_inference_steps=inp.num_inference_steps,
-            **kwargs,
-        )
-        images = out.images
-
-        if self.refiner is not None:
-            images = self.refiner(
-                prompt=[prompt] * n,
-                negative_prompt=[negative] * n,
+        # One image at a time: a batch would multiply the job's peak memory by n.
+        images = []
+        for i in range(n):
+            image = pipe(
+                prompt=prompt,
+                negative_prompt=negative,
                 guidance_scale=inp.guidance_scale,
-                num_inference_steps=inp.num_inference_steps,
-                image=images,
-                generator=generators(seed, n),
+                generator=generator(seed + i),
                 num_images_per_prompt=1,
-            ).images
-        return list(images)
+                num_inference_steps=inp.num_inference_steps,
+                **kwargs,
+            ).images[0]
+            if self.refiner is not None:
+                image = self.refiner(
+                    prompt=prompt,
+                    negative_prompt=negative,
+                    guidance_scale=inp.guidance_scale,
+                    num_inference_steps=inp.num_inference_steps,
+                    image=image[None] if isinstance(image, torch.Tensor) else image,
+                    generator=generator(seed + i),
+                    num_images_per_prompt=1,
+                ).images[0]
+            images.append(image)
+        return images
 
 
 class SSD1B(_SDModel):

@@ -1,9 +1,7 @@
 """Kandinsky 2.2, same behaviour as the old models/kandinsky/generate.py.
 
-Text-to-image runs as one batch with one generator per image; each generator goes
-through prior, negative prior and decoder in the same order as before, so the
-images match the old per-image loop. Image-to-image (prior.interpolate) keeps the
-per-image loop."""
+One image at a time, each with its own generator (seed + i) going through prior,
+negative prior and decoder in the same order as before."""
 
 import logging
 
@@ -20,7 +18,7 @@ from PIL import Image
 from modelserver import fastload
 from modelserver.images import crop_images, download_and_fit_image
 from modelserver.inputs import PredictInput
-from modelserver.models.base import Model, generators
+from modelserver.models.base import Model, generator
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +76,7 @@ class Kandinsky22(Model):
             weights = [inp.prompt_strength, 1 - inp.prompt_strength]
             images = []
             for i in range(n):
-                g = torch.Generator(device="cuda").manual_seed(seed + i)
+                g = generator(seed + i)
                 prior_out = self.prior.interpolate(
                     [prompt, init_image], weights,
                     negative_prompt=negative,
@@ -95,22 +93,26 @@ class Kandinsky22(Model):
                     ).images[0]
                 )
         else:
-            gens = generators(seed, n)
-            img_emb = self.prior(
-                prompt=prompt, num_inference_steps=PRIOR_STEPS, guidance_scale=PRIOR_GUIDANCE_SCALE,
-                num_images_per_prompt=n, generator=gens,
-            )
-            neg_emb = self.prior(
-                prompt=negative, num_inference_steps=PRIOR_STEPS, guidance_scale=PRIOR_GUIDANCE_SCALE,
-                num_images_per_prompt=n, generator=gens,
-            )
-            images = self.text2img(
-                image_embeds=img_emb.image_embeds,
-                negative_image_embeds=neg_emb.image_embeds,
-                width=inp.width, height=inp.height,
-                num_inference_steps=inp.num_inference_steps,
-                guidance_scale=inp.guidance_scale,
-                generator=gens,
-            ).images
+            images = []
+            for i in range(n):
+                g = generator(seed + i)
+                img_emb = self.prior(
+                    prompt=prompt, num_inference_steps=PRIOR_STEPS, guidance_scale=PRIOR_GUIDANCE_SCALE,
+                    num_images_per_prompt=1, generator=g,
+                )
+                neg_emb = self.prior(
+                    prompt=negative, num_inference_steps=PRIOR_STEPS, guidance_scale=PRIOR_GUIDANCE_SCALE,
+                    num_images_per_prompt=1, generator=g,
+                )
+                images.append(
+                    self.text2img(
+                        image_embeds=img_emb.image_embeds,
+                        negative_image_embeds=neg_emb.image_embeds,
+                        width=inp.width, height=inp.height,
+                        num_inference_steps=inp.num_inference_steps,
+                        guidance_scale=inp.guidance_scale,
+                        generator=g,
+                    ).images[0]
+                )
 
         return crop_images(list(images), inp.width, inp.height)

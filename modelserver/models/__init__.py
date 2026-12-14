@@ -10,6 +10,7 @@ REGISTRY = {
     "ssd1b": ("modelserver.models.sd", "SSD1B"),
     "kandinsky": ("modelserver.models.kandinsky", "Kandinsky22"),
     "upscaler": ("modelserver.models.upscaler", "AuraSRUpscaler"),
+    "nomos2": ("modelserver.models.nomos", "Nomos2Upscaler"),
 }
 
 

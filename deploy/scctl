@@ -224,6 +224,7 @@ affected() { # prev_sha new_sha
       modelserver/models/sd.py) echo sd3; echo ssd1b ;;
       modelserver/models/kandinsky.py) echo kandinsky ;;
       modelserver/models/upscaler.py) echo upscaler ;;
+      modelserver/models/nomos.py) echo nomos2 ;;
       modelserver/prepare.py) ;;
       modelserver/* | requirements.txt) echo MODELS ;;
     esac

@@ -11,6 +11,7 @@ protobuf==7.37.0
 huggingface-hub==2.7.0
 hf-xet==1.8.2
 aura-sr==0.0.4
+spandrel==0.4.2  # loads the Nomos2 upscaler (RealPLKSR)
 
 numpy==2.5.4
 scipy==1.18.1  # LMSDiscreteScheduler (K_LMS, the default scheduler)
