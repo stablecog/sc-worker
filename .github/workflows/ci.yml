@@ -21,7 +21,7 @@ jobs:
             ~/.cargo/registry
             router/target
           key: cargo-${{ hashFiles('router/Cargo.lock') }}
-      - run: cargo clippy --release --locked -- -D warnings
+      - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked
 
   python:
