@@ -150,12 +150,12 @@ cmd_status() {
   fi
   echo
   echo "memory available: $(mem_available_gb) GB"
-  [ -L "$SC_HOME/current" ] && echo "current release: $(basename "$(readlink "$SC_HOME/current")")"
+  echo "current release: $(basename "$(sudo readlink "$SC_HOME/current" || echo none)")"
 }
 
 cmd_add() {
   local key=$1 name=${2:-}
-  [ -n "$name" ] || name=$(sed -n "s/^$key=//p" "$SC_HOME/current/app/deploy/models.conf" | head -1)
+  [ -n "$name" ] || name=$(sudo sed -n "s/^$key=//p" "$SC_HOME/current/app/deploy/models.conf" | head -1)
   [ -n "$name" ] || die "no default name for $key; give one: scctl add $key \"<name>\""
   if [ -z "$(conf_name "$key")" ]; then
     echo "$key=$name" | sudo -u stablecog tee -a "$CONF" >/dev/null
