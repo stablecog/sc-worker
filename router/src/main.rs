@@ -56,13 +56,42 @@ fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
+/// pika reads `amqp://host/` as the default vhost "/", lapin as the empty vhost,
+/// which RabbitMQ rejects. Spell the default vhost out so the same URL works.
+fn default_vhost(url: String) -> String {
+    let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
+    let Some(i) = rest.find('/') else { return url };
+    let path = &rest[i..];
+    if path == "/" || path.starts_with("/?") {
+        let at = url.len() - path.len() + 1;
+        format!("{}%2f{}", &url[..at], &url[at..])
+    } else {
+        url
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_vhost;
+
+    #[test]
+    fn spells_out_the_default_vhost() {
+        let v = |u: &str| default_vhost(u.to_string());
+        assert_eq!(v("amqps://u:p@h:5671/"), "amqps://u:p@h:5671/%2f");
+        assert_eq!(v("amqp://u:p@h/?heartbeat=30"), "amqp://u:p@h/%2f?heartbeat=30");
+        assert_eq!(v("amqp://u:p@h"), "amqp://u:p@h");
+        assert_eq!(v("amqp://u:p@h/%2f"), "amqp://u:p@h/%2f");
+        assert_eq!(v("amqp://u:p@h/prod"), "amqp://u:p@h/prod");
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let slot = std::env::args().nth(1).unwrap_or_else(|| "a".into());
     let home = env("SC_HOME").unwrap_or_else(|| "/home/stablecog/sc-worker".into());
     let worker_name = env("WORKER_NAME").unwrap_or_else(|| "spark".into());
     let cfg = Config {
-        amqp_url: env("RABBITMQ_AMQP_URL").context("RABBITMQ_AMQP_URL is not set")?,
+        amqp_url: default_vhost(env("RABBITMQ_AMQP_URL").context("RABBITMQ_AMQP_URL is not set")?),
         queue: env("RABBITMQ_QUEUE_NAME").context("RABBITMQ_QUEUE_NAME is not set")?,
         run_dir: env("SC_RUN_DIR").unwrap_or_else(|| format!("{home}/run")).into(),
         models_conf: env("SC_MODELS_CONF").unwrap_or_else(|| format!("{home}/models.conf")).into(),
