@@ -171,7 +171,7 @@ pub async fn execute(state: &Arc<State>, job: Job) {
             resp.insert("completed_at".into(), json!(timestamp(completed)));
             resp.insert("status".into(), json!("succeeded"));
             resp.insert("metrics".into(), json!({"predict_time": predict_time}));
-            tracing::info!("🟢 Job {} generated {} image(s) in {:.1}s", job.short_id(), out.images.len(), t0.elapsed().as_secs_f64());
+            tracing::info!("🟢 Job {} generated {} image(s) in {}ms", job.short_id(), out.images.len(), t0.elapsed().as_millis());
             spawn_finish(state, job, resp, start_hook, Some(out));
         }
         Err(e) => {
@@ -209,8 +209,8 @@ async fn run(state: &Arc<State>, job: &Job, input: &Value) -> Result<Output, Str
         let (resp, out) = call(state, key, &header, &blobs, deadline).await?;
         let timings = &resp["timings"];
         tracing::info!(
-            "Job {} | {op} on {key}: {:.1}s (inference {}ms, encode {}ms)",
-            job.short_id(), t.elapsed().as_secs_f64(), timings["inference_ms"], timings["encode_ms"]
+            "Job {} | {op} on {key}: {}ms (inference {}ms, encode {}ms)",
+            job.short_id(), t.elapsed().as_millis(), timings["inference_ms"], timings["encode_ms"]
         );
         if *op == "generate" {
             nsfw_count = resp["nsfw_count"].as_u64().unwrap_or(0);
@@ -324,10 +324,10 @@ fn spawn_finish(
         let hook = state.delivery.webhook(url, &Value::Object(resp)).await;
         match &hook {
             Ok(code) => tracing::info!(
-                "{} Job {} {status} | upload {upload_ms}ms | webhook {code} | total {:.1}s",
+                "{} Job {} {status} | upload {upload_ms}ms | webhook {code} | total {}ms",
                 if status == "succeeded" { "✅" } else { "❌" },
                 job.short_id(),
-                job.received.elapsed().as_secs_f64()
+                job.received.elapsed().as_millis()
             ),
             Err(e) => tracing::error!("🔴 Job {} {status}, webhook failed: {e}", job.short_id()),
         }
