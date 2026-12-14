@@ -247,7 +247,7 @@ cmd_deploy() {
   if ! sudo test -d "$venv"; then
     say "▶ requirements changed: building venv $reqhash"
     sudo install -o stablecog -m 644 requirements.txt "/tmp/sc-requirements-$reqhash.txt"
-    as_sc bash -c "set -e; export UV_PYTHON_INSTALL_DIR=$SC_HOME/python
+    as_sc bash -c "set -e; cd '$SC_HOME'; export UV_PYTHON_INSTALL_DIR=$SC_HOME/python
       rm -rf '$venv.tmp'; uv venv --quiet --relocatable --python 3.12 '$venv.tmp'
       uv pip install --quiet --python '$venv.tmp/bin/python' -r /tmp/sc-requirements-$reqhash.txt
       mv '$venv.tmp' '$venv'"
