@@ -1,0 +1,11 @@
+#!/bin/bash
+# Started by the systemd units. Resolves the `current` release once, at start, so a
+# running process keeps its own code and venv while a newer release is deployed.
+set -euo pipefail
+SC_HOME=${SC_HOME:-/home/stablecog/sc-worker}
+release=$(readlink -f "$SC_HOME/current")
+case "${1:-}" in
+  model)  cd "$release/app" && exec "$release/venv/bin/python" -m modelserver "$2" ;;
+  router) exec "$release/bin/sc-router" "$2" ;;
+  *) echo "usage: sc-run model <key>-<slot> | router <slot>" >&2; exit 2 ;;
+esac

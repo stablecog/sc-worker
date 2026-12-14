@@ -1,0 +1,28 @@
+# One model process: sc-model@<key>-<slot>, e.g. sc-model@flux-a. Two slots per model
+# (a/b) so a new instance can come up before the old one goes away (scctl swap).
+[Unit]
+Description=Stablecog model %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=900
+StartLimitBurst=5
+
+[Service]
+# READY once the model is loaded, warmed up and serving its socket
+Type=notify
+User=stablecog
+Group=stablecog
+EnvironmentFile=/home/stablecog/sc-worker/.env
+Environment=SC_HOME=/home/stablecog/sc-worker SC_RUN_DIR=/home/stablecog/sc-worker/run
+Environment=HF_HOME=/home/stablecog/sc-worker/hf HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO
+Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONUNBUFFERED=1
+ExecStart=/home/stablecog/sc-worker/bin/sc-run model %i
+TimeoutStartSec=1800
+# SIGTERM: the socket goes away at once, the running job finishes, then it exits
+TimeoutStopSec=900
+KillMode=mixed
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

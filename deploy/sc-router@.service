@@ -1,0 +1,24 @@
+# The job router: sc-router@a or sc-router@b (two slots so updates overlap).
+[Unit]
+Description=Stablecog router %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# READY once it's consuming the queue
+Type=notify
+User=stablecog
+Group=stablecog
+EnvironmentFile=/home/stablecog/sc-worker/.env
+Environment=SC_HOME=/home/stablecog/sc-worker SC_RUN_DIR=/home/stablecog/sc-worker/run
+ExecStart=/home/stablecog/sc-worker/bin/sc-run router %i
+TimeoutStartSec=120
+# SIGTERM: stops consuming, requeues jobs it hasn't started, finishes the running one
+TimeoutStopSec=900
+KillMode=mixed
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
