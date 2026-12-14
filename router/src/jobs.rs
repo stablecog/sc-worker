@@ -67,6 +67,10 @@ fn input_str<'a>(msg: &'a Map<String, Value>, key: &str, default: &'a str) -> &'
     msg.get("input").and_then(|i| i.get(key)).and_then(Value::as_str).unwrap_or(default)
 }
 
+pub fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
 impl Job {
     pub fn new(seq: u64, id: String, priority: u8, generation: u64, acker: Acker, msg: Map<String, Value>, events: HashSet<String>) -> Self {
         let model = input_str(&msg, "model", DEFAULT_MODEL).to_string();
@@ -81,6 +85,11 @@ impl Job {
             seq, id, priority, received: Instant::now(), generation, acker, msg, events,
             model, upscale_model, process_type, num_outputs, waiting_logged: false,
         }
+    }
+
+    /// The job's ID as logs show it: the first 8 characters are plenty to find it.
+    pub fn short_id(&self) -> &str {
+        short_id(&self.id)
     }
 
     /// The model processes this job needs, in order: (key, op). Models are found by
@@ -131,7 +140,7 @@ pub async fn execute(state: &Arc<State>, job: Job) {
     let Some(input) = job.msg.get("input").cloned() else {
         resp.insert("status".into(), json!("failed"));
         resp.insert("error".into(), json!("'input'"));
-        tracing::error!("🔴 Job {} has no input", job.id);
+        tracing::error!("🔴 Job {} has no input", job.short_id());
         spawn_finish(state, job, resp, None, None);
         return;
     };
@@ -146,7 +155,7 @@ pub async fn execute(state: &Arc<State>, job: Job) {
         tokio::spawn(async move { state.delivery.webhook(&url, &body).await })
     });
 
-    tracing::info!("🟡 Job {} started | {}", job.id, job.summary());
+    tracing::info!("🟡 Job {} started | {}", job.short_id(), job.summary());
     let result = run(state, &job, &input).await;
     let completed = Utc::now();
     let predict_time = (completed - started).num_microseconds().unwrap_or(0) as f64 / 1e6;
@@ -154,7 +163,7 @@ pub async fn execute(state: &Arc<State>, job: Job) {
     match result {
         Ok(out) if out.images.is_empty() && out.nsfw_count == 0 => {
             fail(&mut resp, completed, "Missing outputs and nsfw_count");
-            tracing::error!("🔴 Job {} failed: Missing outputs and nsfw_count", job.id);
+            tracing::error!("🔴 Job {} failed: Missing outputs and nsfw_count", job.short_id());
             spawn_finish(state, job, resp, start_hook, None);
         }
         Ok(out) => {
@@ -162,11 +171,11 @@ pub async fn execute(state: &Arc<State>, job: Job) {
             resp.insert("completed_at".into(), json!(timestamp(completed)));
             resp.insert("status".into(), json!("succeeded"));
             resp.insert("metrics".into(), json!({"predict_time": predict_time}));
-            tracing::info!("🟢 Job {} generated {} image(s) in {:.1}s", job.id, out.images.len(), t0.elapsed().as_secs_f64());
+            tracing::info!("🟢 Job {} generated {} image(s) in {:.1}s", job.short_id(), out.images.len(), t0.elapsed().as_secs_f64());
             spawn_finish(state, job, resp, start_hook, Some(out));
         }
         Err(e) => {
-            tracing::error!("🔴 Job {} failed: {e}", job.id);
+            tracing::error!("🔴 Job {} failed: {e}", job.short_id());
             fail(&mut resp, completed, &e);
             spawn_finish(state, job, resp, start_hook, None);
         }
@@ -201,7 +210,7 @@ async fn run(state: &Arc<State>, job: &Job, input: &Value) -> Result<Output, Str
         let timings = &resp["timings"];
         tracing::info!(
             "Job {} | {op} on {key}: {:.1}s (inference {}ms, encode {}ms)",
-            job.id, t.elapsed().as_secs_f64(), timings["inference_ms"], timings["encode_ms"]
+            job.short_id(), t.elapsed().as_secs_f64(), timings["inference_ms"], timings["encode_ms"]
         );
         if *op == "generate" {
             nsfw_count = resp["nsfw_count"].as_u64().unwrap_or(0);
@@ -293,7 +302,7 @@ fn spawn_finish(
                         resp.insert("output".into(), json!({"images": images}));
                     }
                     Err(e) => {
-                        tracing::error!("🔴 Job {} upload failed: {e}", job.id);
+                        tracing::error!("🔴 Job {} upload failed: {e}", job.short_id());
                         resp.insert("status".into(), json!("failed"));
                         resp.insert("error".into(), json!(e.to_string()));
                     }
@@ -305,8 +314,8 @@ fn spawn_finish(
         // the start webhook must land before the completed one
         if let Some(h) = start_hook {
             match h.await {
-                Ok(Ok(code)) => tracing::info!("Job {} start webhook: {code}", job.id),
-                Ok(Err(e)) => tracing::error!("Job {} start webhook failed: {e}", job.id),
+                Ok(Ok(code)) => tracing::info!("Job {} start webhook: {code}", job.short_id()),
+                Ok(Err(e)) => tracing::error!("Job {} start webhook failed: {e}", job.short_id()),
                 Err(_) => {}
             }
         }
@@ -317,14 +326,14 @@ fn spawn_finish(
             Ok(code) => tracing::info!(
                 "{} Job {} {status} | upload {upload_ms}ms | webhook {code} | total {:.1}s",
                 if status == "succeeded" { "✅" } else { "❌" },
-                job.id,
+                job.short_id(),
                 job.received.elapsed().as_secs_f64()
             ),
-            Err(e) => tracing::error!("🔴 Job {} {status}, webhook failed: {e}", job.id),
+            Err(e) => tracing::error!("🔴 Job {} {status}, webhook failed: {e}", job.short_id()),
         }
         state.record(status == "succeeded");
         if let Err(e) = job.acker.ack(BasicAckOptions::default()).await {
-            tracing::warn!("Job {} ack failed (connection was lost, it will be redelivered): {e}", job.id);
+            tracing::warn!("Job {} ack failed (connection was lost, it will be redelivered): {e}", job.short_id());
         }
     });
 }
@@ -334,5 +343,16 @@ fn content_type(fmt: &str) -> &'static str {
         "png" => "image/png",
         "webp" => "image/webp",
         _ => "image/jpeg",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_id;
+
+    #[test]
+    fn keeps_the_first_8_characters() {
+        assert_eq!(short_id("7e66dda8a3c5ce88f5c02d173b02110e7024bd43a00fe1b4216d148320d38dd1"), "7e66dda8");
+        assert_eq!(short_id("#12"), "#12");
     }
 }

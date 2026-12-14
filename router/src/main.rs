@@ -70,21 +70,6 @@ fn default_vhost(url: String) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::default_vhost;
-
-    #[test]
-    fn spells_out_the_default_vhost() {
-        let v = |u: &str| default_vhost(u.to_string());
-        assert_eq!(v("amqps://u:p@h:5671/"), "amqps://u:p@h:5671/%2f");
-        assert_eq!(v("amqp://u:p@h/?heartbeat=30"), "amqp://u:p@h/%2f?heartbeat=30");
-        assert_eq!(v("amqp://u:p@h"), "amqp://u:p@h");
-        assert_eq!(v("amqp://u:p@h/%2f"), "amqp://u:p@h/%2f");
-        assert_eq!(v("amqp://u:p@h/prod"), "amqp://u:p@h/prod");
-    }
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let slot = std::env::args().nth(1).unwrap_or_else(|| "a".into());
@@ -257,13 +242,13 @@ async fn receive(state: &Arc<State>, d: lapin::message::Delivery, generation: u6
         Ok((msg, events)) => {
             let priority = d.properties.priority().unwrap_or(0);
             let job = Job::new(seq, id, priority, generation, d.acker, msg, events);
-            tracing::info!("📥 Job {} received | {}", job.id, job.summary());
+            tracing::info!("📥 Job {} received | {}", job.short_id(), job.summary());
             state.pending.lock().unwrap().push(job);
             state.wake.notify_waiters();
         }
         Err(e) => {
             // the old worker logged and acked these without a webhook
-            tracing::error!("🔴 Dropping message {id}: {e}");
+            tracing::error!("🔴 Dropping message {}: {e}", jobs::short_id(&id));
             let _ = d.acker.ack(Default::default()).await;
         }
     }
@@ -307,7 +292,7 @@ fn pick(state: &State) -> Option<Job> {
         let ready = state.registry.active(&key).is_some() || job.received.elapsed() >= state.cfg.hold;
         if !ready && !job.waiting_logged {
             job.waiting_logged = true;
-            tracing::info!("⏸️ Job {} waits for model process \"{key}\" to be running", job.id);
+            tracing::info!("⏸️ Job {} waits for model process \"{key}\" to be running", job.short_id());
         }
         ready
     })?;
@@ -320,4 +305,19 @@ fn pick(state: &State) -> Option<Job> {
         started: std::time::Instant::now(),
     });
     Some(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_vhost;
+
+    #[test]
+    fn spells_out_the_default_vhost() {
+        let v = |u: &str| default_vhost(u.to_string());
+        assert_eq!(v("amqps://u:p@h:5671/"), "amqps://u:p@h:5671/%2f");
+        assert_eq!(v("amqp://u:p@h/?heartbeat=30"), "amqp://u:p@h/%2f?heartbeat=30");
+        assert_eq!(v("amqp://u:p@h"), "amqp://u:p@h");
+        assert_eq!(v("amqp://u:p@h/%2f"), "amqp://u:p@h/%2f");
+        assert_eq!(v("amqp://u:p@h/prod"), "amqp://u:p@h/prod");
+    }
 }
