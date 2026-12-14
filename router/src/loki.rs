@@ -74,7 +74,8 @@ pub fn layer(url: String, user: String, password: String, worker: String, compon
                         l => l.as_str().to_lowercase(),
                     };
                     streams.push(json!({
-                        "stream": {"worker_name": worker, "application": "sc-worker", "component": component, "severity": severity},
+                        // logger="root" is the label every Stablecog app sets; the admin logs page filters on it
+                        "stream": {"logger": "root", "worker_name": worker, "application": "sc-worker", "component": component, "severity": severity},
                         "values": values,
                     }));
                 }
