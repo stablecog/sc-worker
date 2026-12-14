@@ -1,6 +1,7 @@
 """One-time conversion of checkpoints that aren't already in diffusers format.
 
     python -m modelserver.prepare sd3
+    python -m modelserver.prepare nomos2    (just downloads its weights)
 
 SD3 ships as one original-format file; diffusers converts it on every load. This
 converts it once (same call and dtype the old worker used), saves it in diffusers
@@ -64,7 +65,16 @@ def prepare_sd3() -> None:
     log.info("✅ Prepared %s", out)
 
 
-PREPARERS = {"sd3": prepare_sd3}
+def prepare_nomos2() -> None:
+    """Download the Nomos2 upscaler weights into the HF cache (run without HF_HUB_OFFLINE)."""
+    from huggingface_hub import hf_hub_download
+
+    from modelserver.models.nomos import REPO, WEIGHTS
+
+    log.info("✅ %s", hf_hub_download(REPO, WEIGHTS))
+
+
+PREPARERS = {"sd3": prepare_sd3, "nomos2": prepare_nomos2}
 
 
 def main() -> None:

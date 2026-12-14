@@ -48,4 +48,8 @@ Layout under `/home/stablecog/sc-worker`: `.env` (secrets, see `.env.example`),
 | sd3 | Stable Diffusion 3 | prepared once from the single-file checkpoint |
 | ssd1b | SSD-1B | with the SDXL refiner |
 | kandinsky | Kandinsky 2.2 | |
-| upscaler | AuraSR | `process_type` upscale / generate_and_upscale |
+| nomos2 | Nomos2 | 4x upscaler, ~5 s for 1024 → 4096 |
+| upscaler | AuraSR | 4x upscaler, ~50 s for 1024 → 4096 (being retired) |
+
+Upscale jobs (`process_type` upscale, generate_and_upscale) name their upscaler in
+`input.upscale_model`, the `name_in_worker` of the upscale model in the database.

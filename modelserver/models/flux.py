@@ -8,7 +8,7 @@ from PIL import Image
 
 from modelserver import fastload
 from modelserver.inputs import PredictInput
-from modelserver.models.base import Model, generators
+from modelserver.models.base import Model, generator
 
 MAX_INFERENCE_STEPS = 4
 
@@ -28,14 +28,17 @@ class Flux(Model):
         self.generate(PredictInput(prompt="warmup", num_inference_steps=1, width=512, height=512, seed=0, signed_urls=["x"]))
 
     def generate(self, inp: PredictInput) -> list[Image.Image]:
-        n = inp.num_outputs
-        out = self.pipe(
-            prompt=inp.prompt,
-            generator=generators(inp.resolved_seed(), n),
-            guidance_scale=0,
-            num_images_per_prompt=n,
-            num_inference_steps=min(inp.num_inference_steps, MAX_INFERENCE_STEPS),
-            width=inp.width,
-            height=inp.height,
-        )
-        return list(out.images)
+        seed = inp.resolved_seed()
+        # one image at a time: a batch would multiply the job's peak memory by n
+        return [
+            self.pipe(
+                prompt=inp.prompt,
+                generator=generator(seed + i),
+                guidance_scale=0,
+                num_images_per_prompt=1,
+                num_inference_steps=min(inp.num_inference_steps, MAX_INFERENCE_STEPS),
+                width=inp.width,
+                height=inp.height,
+            ).images[0]
+            for i in range(inp.num_outputs)
+        ]

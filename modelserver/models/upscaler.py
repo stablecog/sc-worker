@@ -18,8 +18,7 @@ from PIL import Image
 from safetensors import safe_open
 
 from modelserver import fastload
-from modelserver.images import is_url, load_upscale_input
-from modelserver.inputs import PredictInput
+from modelserver.models.base import Upscaler
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +88,7 @@ def load_aurasr(repo: str = "fal/AuraSR-v2", device: str = "cuda") -> AuraSR:
     return model
 
 
-class AuraSRUpscaler:
+class AuraSRUpscaler(Upscaler):
     key = "upscaler"
     name = "AuraSR"
 
@@ -97,18 +96,9 @@ class AuraSRUpscaler:
         use_fast_modconv()
         self.model = load_aurasr()
 
-    def warmup(self) -> None:
-        self.upscale([Image.new("RGB", (256, 256), (127, 127, 127))])
-
     def upscale(self, images: list[Image.Image]) -> list[Image.Image]:
         with torch.autocast("cuda", dtype=AUTOCAST, enabled=AUTOCAST is not None):
             return [
                 self.model.upscale_4x_overlapped(img.convert("RGB"), max_batch_size=TILE_BATCH)
                 for img in images
             ]
-
-    def upscale_input(self, inp: PredictInput) -> list[Image.Image]:
-        """process_type == "upscale": the image comes from input.image_to_upscale."""
-        if not inp.image_to_upscale or not is_url(inp.image_to_upscale):
-            raise ValueError("image_to_upscale must be a URL")
-        return self.upscale([load_upscale_input(inp.image_to_upscale)])

@@ -16,7 +16,6 @@ use crate::instances::{self, CallError};
 use crate::state::State;
 
 pub const DEFAULT_MODEL: &str = "Stable Diffusion 3";
-pub const UPSCALER_KEY: &str = "upscaler";
 const EVENTS: [&str; 4] = ["start", "output", "logs", "completed"];
 
 pub struct Job {
@@ -29,6 +28,9 @@ pub struct Job {
     pub msg: Map<String, Value>,
     pub events: HashSet<String>,
     pub model: String,
+    /// The upscaler for upscale and generate_and_upscale jobs (sc-go sends the
+    /// upscale model's name as input.upscale_model, and as input.model for upscales).
+    pub upscale_model: Option<String>,
     pub process_type: String,
     pub num_outputs: u64,
     pub waiting_logged: bool,
@@ -69,25 +71,32 @@ impl Job {
     pub fn new(seq: u64, id: String, priority: u8, generation: u64, acker: Acker, msg: Map<String, Value>, events: HashSet<String>) -> Self {
         let model = input_str(&msg, "model", DEFAULT_MODEL).to_string();
         let process_type = input_str(&msg, "process_type", "generate").to_string();
+        let upscale_model = msg
+            .get("input")
+            .and_then(|i| i.get("upscale_model").or_else(|| if process_type == "upscale" { i.get("model") } else { None }))
+            .and_then(Value::as_str)
+            .map(String::from);
         let num_outputs = msg.get("input").and_then(|i| i.get("num_outputs")).and_then(Value::as_u64).unwrap_or(1);
         Self {
             seq, id, priority, received: Instant::now(), generation, acker, msg, events,
-            model, process_type, num_outputs, waiting_logged: false,
+            model, upscale_model, process_type, num_outputs, waiting_logged: false,
         }
     }
 
-    /// The model processes this job needs, in order: (key, op).
+    /// The model processes this job needs, in order: (key, op). Models are found by
+    /// the name jobs use (models.conf: key=name).
     pub fn route(&self, models: &[(String, String)]) -> Result<Vec<(String, &'static str)>, String> {
+        let key_of = |name: &str| models.iter().find(|(_, n)| n == name).map(|(k, _)| k.clone());
         let generator = || {
-            models
-                .iter()
-                .find(|(_, name)| *name == self.model)
-                .map(|(key, _)| key.clone())
-                .ok_or_else(|| format!("Model \"{}\" is not available on this worker", self.model))
+            key_of(&self.model).ok_or_else(|| format!("Model \"{}\" is not available on this worker", self.model))
+        };
+        let upscaler = || match &self.upscale_model {
+            Some(name) => key_of(name).ok_or_else(|| format!("Upscale model \"{name}\" is not available on this worker")),
+            None => Err("No upscale model given (input.upscale_model)".to_string()),
         };
         Ok(match self.process_type.as_str() {
-            "upscale" => vec![(UPSCALER_KEY.to_string(), "upscale")],
-            "generate_and_upscale" => vec![(generator()?, "generate"), (UPSCALER_KEY.to_string(), "upscale")],
+            "upscale" => vec![(upscaler()?, "upscale")],
+            "generate_and_upscale" => vec![(generator()?, "generate"), (upscaler()?, "upscale")],
             // anything else is validated (and rejected) by the model process
             _ => vec![(generator()?, "generate")],
         })
@@ -95,7 +104,7 @@ impl Job {
 
     pub fn summary(&self) -> String {
         if self.process_type == "upscale" {
-            format!("upscale | priority {}", self.priority)
+            format!("upscale with {} | priority {}", self.upscale_model.as_deref().unwrap_or("?"), self.priority)
         } else {
             format!("{} | {} | {} output(s) | priority {}", self.model, self.process_type, self.num_outputs, self.priority)
         }
