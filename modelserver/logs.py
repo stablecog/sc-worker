@@ -1,3 +1,4 @@
+import copy
 import logging
 import logging.handlers
 import os
@@ -5,6 +6,12 @@ import queue
 import sys
 
 from modelserver.config import WORKER_NAME
+
+
+def _as_root(record: logging.LogRecord) -> logging.LogRecord:
+    record = copy.copy(record)
+    record.name = "root"
+    return record
 
 
 def setup(component: str) -> None:
@@ -19,14 +26,16 @@ def setup(component: str) -> None:
     if url:
         import logging_loki
 
-        handlers.append(
-            logging_loki.LokiHandler(
-                url=f"{url}/loki/api/v1/push",
-                tags={"worker_name": WORKER_NAME, "application": "sc-worker", "component": component},
-                auth=(os.environ.get("LOKI_USERNAME", ""), os.environ.get("LOKI_PASSWORD", "")),
-                version="1",
-            )
+        loki = logging_loki.LokiHandler(
+            url=f"{url}/loki/api/v1/push",
+            tags={"worker_name": WORKER_NAME, "application": "sc-worker", "component": component},
+            auth=(os.environ.get("LOKI_USERNAME", ""), os.environ.get("LOKI_PASSWORD", "")),
+            version="1",
         )
+        # logging_loki labels each line logger=<logger name>; every Stablecog app sends
+        # logger="root" and the admin logs page filters on it
+        loki.addFilter(_as_root)
+        handlers.append(loki)
 
     q: queue.Queue = queue.Queue(-1)
     listener = logging.handlers.QueueListener(q, *handlers, respect_handler_level=True)
