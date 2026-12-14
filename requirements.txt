@@ -1,53 +1,19 @@
-# PyTorch with CUDA 13.0 (GB10 / DGX Spark: aarch64, sm_121)
+# Model processes (native, GB10 / DGX Spark: aarch64, CUDA 13.0 driver, sm_121)
 --extra-index-url https://download.pytorch.org/whl/cu130
-torch==2.10.0+cu130
-torchvision==0.25.0+cu130
-torchaudio==2.10.0+cu130
+torch==2.14.1+cu130
 
-# HuggingFace ecosystem
-diffusers==0.31.0
-transformers==4.46.0
-safetensors==0.4.5
-sentencepiece==0.2.0
-optimum-quanto==0.2.2
-protobuf==5.28.3
-hf-transfer==0.1.8
-accelerate==1.0.1
-bitsandbytes>=0.49.0
-huggingface-hub==0.26.1
-peft==0.13.2
-
-# Core scientific
-numpy==1.26.2
-scipy==1.11.4
-
-# Image / video
-opencv-python==4.7.0.68
-Pillow==10.1.0
-
-# ML utilities
-timm==0.9.12
-pytorch-seed==0.2.0
-invisible-watermark==0.2.0
+diffusers==0.43.0
+transformers==5.27.1
+accelerate==1.16.0
+safetensors==0.8.0
+sentencepiece==0.2.3
+protobuf==7.37.0
+huggingface-hub==2.7.0
+hf-xet==1.8.2
 aura-sr==0.0.4
-ftfy==6.1.3
 
-# General utilities
-tqdm==4.66.1
-ipython==8.18.1
-python-dotenv==1.0.1
-wcwidth==0.2.13
-tabulate==0.9.0
-pydantic==2.5.2
-nltk==3.8.1
-
-# Web / API
-flask==3.0.0
-waitress==2.1.2
-responses==0.24.1
-httpx==0.25.2
-hypothesis==6.92.0
-
-# Messaging / logging
-pika==1.3.2
+numpy==2.5.4
+scipy==1.18.1  # LMSDiscreteScheduler (K_LMS, the default scheduler)
+Pillow==13.0.0
+pydantic==2.14.4
 python-logging-loki==0.3.1

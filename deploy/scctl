@@ -1,0 +1,342 @@
+#!/bin/bash
+# scctl: run the native Stablecog worker (model processes + router under systemd).
+#
+#   scctl status                 units, router state, model memory, free memory
+#   scctl swap <key>|router      replace a running model process (or the router) with a fresh one
+#   scctl add <key> [name]       add a model to models.conf and start it
+#   scctl remove <key>           stop a model and remove it from models.conf
+#   scctl up                     start everything in models.conf, and the router
+#   scctl down                   stop the router (jobs go back to the queue), then all models
+#   scctl deploy [--all]         install the checked-out commit and swap only what changed
+#   scctl logs [<key>|router]    follow the logs
+#
+# Run as a sudoer (yekta); the services run as stablecog.
+set -euo pipefail
+
+SC_HOME=/home/stablecog/sc-worker
+CONF=${SC_MODELS_CONF:-$SC_HOME/models.conf}
+RUN=$SC_HOME/run
+MARGIN_GB=12 # free memory to keep on top of a model's own size during a swap
+
+say() { printf '%s\n' "$*" >&2; }
+die() { say "scctl: $*"; exit 1; }
+as_sc() { sudo -u stablecog -H "$@"; }
+
+conf_name() { sudo cat "$CONF" 2>/dev/null | sed -n "s/^$1=//p" | head -1; }
+conf_keys() { sudo cat "$CONF" 2>/dev/null | grep -E '^[a-z0-9_]+=' | cut -d= -f1 || true; }
+
+# active slot of a unit family ("sc-model@flux-" or "sc-router@"), empty if none
+active_slot() {
+  local s
+  for s in a b; do
+    if systemctl is-active --quiet "$1$s"; then echo "$s"; return; fi
+  done
+}
+other() { [ "$1" = a ] && echo b || echo a; }
+
+router_status() {
+  local p out
+  for p in 13339 13340; do
+    out=$(curl -sf --max-time 2 "http://127.0.0.1:$p/status" || true)
+    if [ -n "$out" ] && [ "$(jq -r .consuming <<<"$out")" = true ]; then echo "$out"; return; fi
+  done
+  for p in 13339 13340; do
+    out=$(curl -sf --max-time 2 "http://127.0.0.1:$p/status" || true)
+    if [ -n "$out" ]; then echo "$out"; return; fi
+  done
+}
+
+mem_available_gb() { awk '/MemAvailable/ {printf "%d", $2/1048576}' /proc/meminfo; }
+
+# GPU memory (GB) of a running instance, as its hello reported it
+instance_gb() {
+  local st
+  st=$(router_status)
+  [ -n "$st" ] || { echo 0; return; }
+  jq -r --arg k "$1" --arg s "$2" \
+    '[.instances[] | select(.key==$k and .slot==$s) | .gpu_bytes][0] // 0 | ./1073741824 | ceil' <<<"$st"
+}
+
+wait_router_sees() { # key slot
+  local _ st
+  for _ in $(seq 30); do
+    st=$(router_status)
+    if [ -n "$st" ] && jq -e --arg k "$1" --arg s "$2" 'any(.instances[]; .key==$k and .slot==$s)' <<<"$st" >/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  say "  (the router hasn't picked up $1-$2 yet; jobs wait until it does)"
+}
+
+start_unit() { # unit -> 0 when READY, else prints its last log lines
+  if sudo systemctl start "$1"; then return 0; fi
+  say "  $1 failed to start:"
+  sudo journalctl -u "$1" -n 25 --no-pager -o cat >&2 || true
+  sudo systemctl stop "$1" 2>/dev/null || true
+  return 1
+}
+
+swap_model() {
+  local key=$1 old new need avail t
+  [ -n "$(conf_name "$key")" ] || die "$key is not in $CONF"
+  old=$(active_slot "sc-model@$key-")
+  if [ -z "$old" ]; then
+    say "▶ $key isn't running; starting $key-a"
+    start_unit "sc-model@$key-a" || return 1
+    sudo systemctl enable --quiet "sc-model@$key-a"
+    return 0
+  fi
+  new=$(other "$old")
+  need=$(( $(instance_gb "$key" "$old") + MARGIN_GB ))
+  avail=$(mem_available_gb)
+  t=$(date +%s)
+  if [ "$avail" -ge "$need" ]; then
+    say "▶ $key: starting $key-$new next to $key-$old (needs ~${need} GB, ${avail} GB free)"
+    start_unit "sc-model@$key-$new" || { say "✗ $key-$old keeps running"; return 1; }
+    wait_router_sees "$key" "$new"
+    say "  $key-$new is serving; stopping $key-$old (it finishes its current job)"
+    sudo systemctl stop "sc-model@$key-$old"
+  else
+    say "▶ $key: only ${avail} GB free, ~${need} GB needed for two copies; stopping $key-$old first"
+    say "  ($key jobs wait in the router meanwhile, none fail)"
+    sudo systemctl stop "sc-model@$key-$old"
+    if ! start_unit "sc-model@$key-$new"; then
+      say "✗ $key-$new failed; starting $key-$old again"
+      start_unit "sc-model@$key-$old" || true
+      return 1
+    fi
+    wait_router_sees "$key" "$new"
+  fi
+  sudo systemctl enable --quiet "sc-model@$key-$new"
+  sudo systemctl disable --quiet "sc-model@$key-$old"
+  say "✓ $key swapped to slot $new in $(( $(date +%s) - t ))s"
+}
+
+swap_router() {
+  local old new
+  old=$(active_slot "sc-router@")
+  if [ -z "$old" ]; then
+    say "▶ router isn't running; starting sc-router@a"
+    start_unit sc-router@a || return 1
+    sudo systemctl enable --quiet sc-router@a
+    return 0
+  fi
+  new=$(other "$old")
+  say "▶ router: starting sc-router@$new"
+  start_unit "sc-router@$new" || { say "✗ sc-router@$old keeps running"; return 1; }
+  say "  sc-router@$new is consuming; stopping sc-router@$old (requeues its waiting jobs, finishes the running one)"
+  sudo systemctl stop "sc-router@$old"
+  sudo systemctl enable --quiet "sc-router@$new"
+  sudo systemctl disable --quiet "sc-router@$old"
+  say "✓ router swapped to slot $new"
+}
+
+cmd_status() {
+  local st
+  systemctl list-units 'sc-model@*' 'sc-router@*' --all --no-pager --plain --no-legend |
+    awk '{printf "%-28s %s %s\n", $1, $3, $4}'
+  echo
+  st=$(router_status)
+  if [ -n "$st" ]; then
+    jq -r '"router \(.slot) \(.version): consuming=\(.consuming) succeeded=\(.succeeded) failed=\(.failed) delivering=\(.delivering)",
+           (if .current then "running: \(.current.id) \(.current.job) [\(.current.step)] \(.current.running_s)s" else "running: -" end),
+           "waiting: \(.pending | length)\((.pending | map(" \(.id) (\(.waiting_s)s)") | join("")))",
+           "",
+           (.instances[] | "\(if .active then "●" else "○" end) \(.key)-\(.slot)  \(.name)  pid \(.pid)  \(.gpu_bytes/1073741824*10|round/10) GB  version \(.version)"),
+           (. as $s | .models[] | select(.key as $k | $s.instances | any(.key==$k) | not) | "✗ \(.key)  \(.name)  not running")' <<<"$st"
+  else
+    echo "router: not running"
+  fi
+  echo
+  echo "memory available: $(mem_available_gb) GB"
+  echo "current release: $(basename "$(sudo readlink "$SC_HOME/current" || echo none)")"
+}
+
+cmd_add() {
+  local key=$1 name=${2:-}
+  [ -n "$name" ] || name=$(sudo sed -n "s/^$key=//p" "$SC_HOME/current/app/deploy/models.conf" | head -1)
+  [ -n "$name" ] || die "no default name for $key; give one: scctl add $key \"<name>\""
+  if [ -z "$(conf_name "$key")" ]; then
+    echo "$key=$name" | sudo -u stablecog tee -a "$CONF" >/dev/null
+    say "added $key=$name to models.conf"
+  fi
+  if [ -z "$(active_slot "sc-model@$key-")" ]; then
+    say "▶ starting $key-a"
+    start_unit "sc-model@$key-a"
+    sudo systemctl enable --quiet "sc-model@$key-a"
+  fi
+  say "✓ $key is serving"
+}
+
+cmd_remove() {
+  local key=$1 s
+  sudo -u stablecog sed -i "/^$key=/d" "$CONF"
+  say "removed $key from models.conf (new $key jobs now fail right away)"
+  for s in a b; do
+    sudo systemctl disable --quiet "sc-model@$key-$s" 2>/dev/null || true
+    if systemctl is-active --quiet "sc-model@$key-$s"; then
+      say "▶ stopping $key-$s (it finishes its current job)"
+      sudo systemctl stop "sc-model@$key-$s"
+    fi
+  done
+  say "✓ $key removed"
+}
+
+cmd_up() {
+  local key
+  for key in $(conf_keys); do
+    if [ -z "$(active_slot "sc-model@$key-")" ]; then
+      say "▶ starting $key-a"
+      start_unit "sc-model@$key-a" && sudo systemctl enable --quiet "sc-model@$key-a"
+    fi
+  done
+  if [ -z "$(active_slot sc-router@)" ]; then
+    say "▶ starting sc-router@a"
+    start_unit sc-router@a && sudo systemctl enable --quiet sc-router@a
+  fi
+  cmd_status
+}
+
+cmd_down() {
+  local u
+  for u in $(systemctl list-units 'sc-router@*' --state=active --no-legend --plain | awk '{print $1}'); do
+    say "▶ stopping $u (requeues waiting jobs, finishes the running one)"
+    sudo systemctl stop "$u"; sudo systemctl disable --quiet "$u"
+  done
+  for u in $(systemctl list-units 'sc-model@*' --state=active --no-legend --plain | awk '{print $1}'); do
+    say "▶ stopping $u"
+    sudo systemctl stop "$u"; sudo systemctl disable --quiet "$u"
+  done
+  say "✓ everything stopped"
+}
+
+# What a change between two commits needs swapped: model keys and/or "router".
+affected() { # prev_sha new_sha
+  local files
+  if ! files=$(git diff --name-only "$1" "$2" 2>/dev/null); then
+    echo "ALL"; return
+  fi
+  while read -r f; do
+    case "$f" in
+      router/*) echo router ;;
+      modelserver/models/flux.py) echo flux ;;
+      modelserver/models/sd.py) echo sd3; echo ssd1b ;;
+      modelserver/models/kandinsky.py) echo kandinsky ;;
+      modelserver/models/upscaler.py) echo upscaler ;;
+      modelserver/prepare.py) ;;
+      modelserver/* | requirements.txt) echo MODELS ;;
+    esac
+  done <<<"$files" | sort -u
+}
+
+cmd_deploy() {
+  local all=0 repo sha short reqhash venv rel prev tmp u
+  [ "${1:-}" = --all ] && all=1
+  repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "run deploy from a checkout of the sc-worker repo"
+  cd "$repo"
+  git diff --quiet HEAD -- . || die "the checkout has uncommitted changes; deploy a commit"
+  sha=$(git rev-parse HEAD); short=${sha:0:12}
+  rel=$SC_HOME/releases/$short
+
+  say "▶ building the router ($short)"
+  (cd router && SC_VERSION=$short cargo build --release --locked --quiet)
+
+  sudo install -d -o stablecog -g stablecog "$SC_HOME/releases" "$SC_HOME/venvs" "$SC_HOME/bin" "$RUN"
+  reqhash=$(sha256sum requirements.txt | cut -c1-16)
+  venv=$SC_HOME/venvs/$reqhash
+  if ! sudo test -d "$venv"; then
+    say "▶ requirements changed: building venv $reqhash"
+    sudo install -o stablecog -m 644 requirements.txt "/tmp/sc-requirements-$reqhash.txt"
+    as_sc bash -c "set -e; cd '$SC_HOME'; export UV_PYTHON_INSTALL_DIR=$SC_HOME/python
+      rm -rf '$venv.tmp'; uv venv --quiet --relocatable --python 3.12 '$venv.tmp'
+      uv pip install --quiet --python '$venv.tmp/bin/python' -r /tmp/sc-requirements-$reqhash.txt
+      mv '$venv.tmp' '$venv'"
+  fi
+
+  if ! sudo test -d "$rel"; then
+    say "▶ installing release $short"
+    tmp=$(mktemp -d)
+    mkdir -p "$tmp/app" "$tmp/bin"
+    git archive HEAD | tar -x -C "$tmp/app"
+    echo "$short" >"$tmp/app/VERSION"
+    cp router/target/release/sc-router "$tmp/bin/"
+    ln -s "../../venvs/$reqhash" "$tmp/venv"
+    sudo rm -rf "$rel.tmp"; sudo cp -a "$tmp" "$rel.tmp"; rm -rf "$tmp"
+    sudo chown -R stablecog:stablecog "$rel.tmp"
+    sudo mv "$rel.tmp" "$rel"
+  fi
+
+  sudo install -o stablecog -g stablecog -m 755 deploy/sc-run "$SC_HOME/bin/sc-run"
+  sudo install -m 755 deploy/scctl /usr/local/bin/scctl
+  for u in deploy/*.service; do
+    if ! sudo cmp -s "$u" "/etc/systemd/system/$(basename "$u")"; then
+      sudo install -m 644 "$u" /etc/systemd/system/
+      sudo systemctl daemon-reload
+    fi
+  done
+  sudo test -f "$CONF" || sudo install -o stablecog -g stablecog -m 644 deploy/models.conf "$CONF"
+
+  prev=$(basename "$(sudo readlink "$SC_HOME/current" 2>/dev/null || true)")
+  sudo ln -sfn "releases/$short" "$SC_HOME/current.tmp"
+  sudo mv -T "$SC_HOME/current.tmp" "$SC_HOME/current"
+  say "✓ current release: $short"
+
+  if [ -z "$prev" ] || [ "$prev" = . ]; then
+    say "First release installed. Start everything with: scctl up"
+    return
+  fi
+  local changed="" models="" router=0
+  if [ "$all" = 1 ]; then
+    changed="ALL"
+  elif [ "$prev" != "$short" ]; then
+    changed=$(affected "$prev" "$short" | tr '\n' ' ')
+  fi
+  case " $changed " in
+    *" ALL "*) models=$(conf_keys); router=1 ;;
+    *" MODELS "*) models=$(conf_keys) ;;
+    *) models=$(tr ' ' '\n' <<<"$changed" | grep -vx -e router -e '' || true) ;;
+  esac
+  case " $changed " in *" router "*) router=1 ;; esac
+  # only what's configured and running
+  local key run=""
+  for key in $models; do
+    [ -n "$(conf_name "$key")" ] && [ -n "$(active_slot "sc-model@$key-")" ] && run="$run $key"
+  done
+  [ "$router" = 1 ] && [ -z "$(active_slot sc-router@)" ] && router=0
+  if [ -z "$run" ] && [ "$router" = 0 ]; then
+    say "nothing running needs a swap"
+  else
+    say "▶ swapping:$run$([ "$router" = 1 ] && echo " router")"
+    for key in $run; do swap_model "$key"; done
+    [ "$router" = 1 ] && swap_router
+  fi
+
+  # keep the newest 5 releases and the venvs they use
+  for u in $(sudo ls -1t "$SC_HOME/releases" | tail -n +6); do
+    [ "$u" = "$short" ] || sudo rm -rf "$SC_HOME/releases/$u"
+  done
+  for u in $(sudo ls -1 "$SC_HOME/venvs"); do
+    sudo find "$SC_HOME/releases" -maxdepth 2 -name venv -lname "*/$u" | grep -q . || sudo rm -rf "$SC_HOME/venvs/$u"
+  done
+}
+
+cmd_logs() {
+  case "${1:-}" in
+    "") sudo journalctl -f -o cat -u 'sc-model@*' -u 'sc-router@*' ;;
+    router) sudo journalctl -f -o cat -u 'sc-router@*' ;;
+    *) sudo journalctl -f -o cat -u "sc-model@$1-*" ;;
+  esac
+}
+
+case "${1:-}" in
+  status | "") cmd_status ;;
+  swap) [ -n "${2:-}" ] || die "usage: scctl swap <key>|router"; if [ "$2" = router ]; then swap_router; else swap_model "$2"; fi ;;
+  add) [ -n "${2:-}" ] || die "usage: scctl add <key> [name]"; cmd_add "$2" "${3:-}" ;;
+  remove) [ -n "${2:-}" ] || die "usage: scctl remove <key>"; cmd_remove "$2" ;;
+  up) cmd_up ;;
+  down) cmd_down ;;
+  deploy) shift; cmd_deploy "$@" ;;
+  logs) cmd_logs "${2:-}" ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
