@@ -30,9 +30,20 @@ from safetensors import safe_open
 
 log = logging.getLogger(__name__)
 
-# One square and one non-square size: with dynamic shapes these two cover every other
-# size (0 recompiles over all 21 website sizes in the benchmarks).
-WARMUP_SIZES = [(1024, 1024), (608, 912)]
+# Every size the website sends for these models (the "large" tier of each aspect ratio in
+# the site's src/lib/ts/constants/generationSize.ts). Dynamic shapes alone don't cover
+# them: in production Ming recompiled at 896x1120 and 1280x720 (80-115 s jobs) after a
+# warm-up at only 1024x1024 and 608x912. Sizes that don't recompile cost one image each.
+WARMUP_SIZES = [
+    (1024, 1024),  # 1:1
+    (896, 1120),  # 4:5
+    (832, 1248),  # 2:3, the site's default
+    (1248, 832),  # 3:2
+    (720, 1280),  # 9:16
+    (1280, 720),  # 16:9
+    (1536, 640),  # 2.4:1
+    (608, 912),  # 2:3 medium, the earlier warm-up size
+]
 
 
 def setup_compile() -> None:
