@@ -1,11 +1,15 @@
 #!/bin/bash
 # Started by the systemd units. Resolves the `current` release once, at start, so a
-# running process keeps its own code and venv while a newer release is deployed.
+# running process keeps its own code and venv while a newer release is deployed. A model
+# with its own requirements (requirements-<key>.txt) runs in the release's venv-<key>.
 set -euo pipefail
 SC_HOME=${SC_HOME:-/home/stablecog/sc-worker}
 release=$(readlink -f "$SC_HOME/current")
 case "${1:-}" in
-  model)  cd "$release/app" && exec "$release/venv/bin/python" -m modelserver "$2" ;;
+  model)
+    venv=$release/venv
+    [ -e "$release/venv-${2%-*}" ] && venv=$release/venv-${2%-*}
+    cd "$release/app" && exec "$venv/bin/python" -m modelserver "$2" ;;
   router) exec "$release/bin/sc-router" "$2" ;;
   *) echo "usage: sc-run model <key>-<slot> | router <slot>" >&2; exit 2 ;;
 esac

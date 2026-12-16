@@ -3,7 +3,8 @@
 #
 #   scctl status                 units, router state, model memory, free memory
 #   scctl swap <key>|router      replace a running model process (or the router) with a fresh one
-#   scctl add <key> [name]       add a model to models.conf and start it
+#   scctl add <key> [name]       add a model to models.conf and start it (name defaults to
+#                                deploy/models.conf, commented-out entries included)
 #   scctl remove <key>           stop a model and remove it from models.conf
 #   scctl up                     start everything in models.conf, and the router
 #   scctl down                   stop the router (jobs go back to the queue), then all models
@@ -155,7 +156,7 @@ cmd_status() {
 
 cmd_add() {
   local key=$1 name=${2:-}
-  [ -n "$name" ] || name=$(sudo sed -n "s/^$key=//p" "$SC_HOME/current/app/deploy/models.conf" | head -1)
+  [ -n "$name" ] || name=$(sudo sed -n "s/^#\? *$key=//p" "$SC_HOME/current/app/deploy/models.conf" | head -1)
   [ -n "$name" ] || die "no default name for $key; give one: scctl add $key \"<name>\""
   if [ -z "$(conf_name "$key")" ]; then
     echo "$key=$name" | sudo -u stablecog tee -a "$CONF" >/dev/null
@@ -211,6 +212,12 @@ cmd_down() {
   say "✓ everything stopped"
 }
 
+# Changed lines of a file between two commits: "+..." and "-...", comments and blanks left out.
+changed_lines() { # prev_sha new_sha file
+  git diff -U0 "$1" "$2" -- "$3" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) (a/|b/|/dev/null)' |
+    grep -vE '^[+-][[:space:]]*(#|$)' || true
+}
+
 # What a change between two commits needs swapped: model keys and/or "router".
 affected() { # prev_sha new_sha
   local files
@@ -225,14 +232,67 @@ affected() { # prev_sha new_sha
       modelserver/models/kandinsky.py) echo kandinsky ;;
       modelserver/models/upscaler.py) echo upscaler ;;
       modelserver/models/nomos.py) echo nomos2 ;;
+      modelserver/models/zimage.py) echo zimage ;;
+      modelserver/models/ernie.py) echo ernie ;;
+      modelserver/models/ming.py) echo ming ;;
+      modelserver/fp8.py) echo zimage; echo ernie; echo ming ;;
       modelserver/prepare.py) ;;
-      modelserver/* | requirements.txt) echo MODELS ;;
+      modelserver/models/__init__.py)
+        # entries added to or removed from REGISTRY only concern their own keys
+        changed_lines "$1" "$2" "$f" | while read -r l; do
+          if [[ $l =~ ^[+-][[:space:]]*\"([a-z0-9_]+)\":[[:space:]]*\( ]]; then echo "${BASH_REMATCH[1]}"; else echo MODELS; fi
+        done ;;
+      requirements.txt)
+        # Only added packages: running models don't use them and keep their own venv
+        # until their next swap. Anything else changed: swap them all.
+        if changed_lines "$1" "$2" "$f" | grep -q '^-'; then echo MODELS; fi ;;
+      requirements-*.txt) f=${f#requirements-}; echo "${f%.txt}" ;;
+      modelserver/*) echo MODELS ;;
     esac
   done <<<"$files" | sort -u
 }
 
+# Build the venv for a requirements file (once per content hash) and print its hash.
+# A line "# sc-src: <name> <git url> <commit>" also checks that commit out into
+# <venv>/src/<name>, for model code that isn't a Python package (see requirements-ming.txt).
+build_venv() { # requirements file
+  local req=$1 hash venv
+  hash=$(sha256sum "$req" | cut -c1-16)
+  venv=$SC_HOME/venvs/$hash
+  if ! sudo test -d "$venv"; then
+    say "▶ $req changed: building venv $hash"
+    sudo install -o stablecog -m 644 "$req" "/tmp/sc-requirements-$hash.txt"
+    as_sc bash -s -- "$SC_HOME" "$venv.tmp" "/tmp/sc-requirements-$hash.txt" >&2 <<'EOF'
+set -euo pipefail
+home=$1 tmp=$2 req=$3
+cd "$home"; export UV_PYTHON_INSTALL_DIR=$home/python
+rm -rf "$tmp"; uv venv --quiet --relocatable --python 3.12 "$tmp"
+uv pip install --quiet --python "$tmp/bin/python" -r "$req"
+sed -n 's/^# sc-src: *//p' "$req" | while read -r name url commit; do
+  git init --quiet "$tmp/src/$name"
+  git -C "$tmp/src/$name" fetch --quiet --depth 1 "$url" "$commit"
+  git -C "$tmp/src/$name" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+  [ "$(git -C "$tmp/src/$name" rev-parse HEAD)" = "$commit" ] || { echo "$name: not at $commit" >&2; exit 1; }
+done
+EOF
+    as_sc mv "$venv.tmp" "$venv"
+  fi
+  echo "$hash"
+}
+
+# Releases a running model process was started from (its cwd is <release>/app). A model
+# that wasn't swapped keeps running from an older release, so that one has to stay.
+releases_in_use() {
+  local u pid
+  for u in $(systemctl list-units 'sc-model@*' --state=active --no-legend --plain | awk '{print $1}'); do
+    pid=$(systemctl show -p MainPID --value "$u")
+    if [ "${pid:-0}" -gt 0 ]; then basename "$(dirname "$(sudo readlink "/proc/$pid/cwd")")"; fi
+  done | sort -u
+}
+
 cmd_deploy() {
-  local all=0 repo sha short reqhash venv rel prev tmp u
+  local all=0 repo sha short reqhash rel prev tmp u req key keep
+  local -A keyhash=()
   [ "${1:-}" = --all ] && all=1
   repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "run deploy from a checkout of the sc-worker repo"
   cd "$repo"
@@ -244,16 +304,14 @@ cmd_deploy() {
   (cd router && SC_VERSION=$short cargo build --release --locked --quiet)
 
   sudo install -d -o stablecog -g stablecog "$SC_HOME/releases" "$SC_HOME/venvs" "$SC_HOME/bin" "$RUN"
-  reqhash=$(sha256sum requirements.txt | cut -c1-16)
-  venv=$SC_HOME/venvs/$reqhash
-  if ! sudo test -d "$venv"; then
-    say "▶ requirements changed: building venv $reqhash"
-    sudo install -o stablecog -m 644 requirements.txt "/tmp/sc-requirements-$reqhash.txt"
-    as_sc bash -c "set -e; cd '$SC_HOME'; export UV_PYTHON_INSTALL_DIR=$SC_HOME/python
-      rm -rf '$venv.tmp'; uv venv --quiet --relocatable --python 3.12 '$venv.tmp'
-      uv pip install --quiet --python '$venv.tmp/bin/python' -r /tmp/sc-requirements-$reqhash.txt
-      mv '$venv.tmp' '$venv'"
-  fi
+  # requirements.txt: the venv every model runs in; requirements-<key>.txt: a model
+  # that needs its own (sc-run picks venv-<key> when the release has one)
+  reqhash=$(build_venv requirements.txt)
+  for req in requirements-*.txt; do
+    [ -e "$req" ] || continue
+    key=${req#requirements-}; key=${key%.txt}
+    keyhash[$key]=$(build_venv "$req")
+  done
 
   if ! sudo test -d "$rel"; then
     say "▶ installing release $short"
@@ -263,6 +321,7 @@ cmd_deploy() {
     echo "$short" >"$tmp/app/VERSION"
     cp router/target/release/sc-router "$tmp/bin/"
     ln -s "../../venvs/$reqhash" "$tmp/venv"
+    for key in "${!keyhash[@]}"; do ln -s "../../venvs/${keyhash[$key]}" "$tmp/venv-$key"; done
     sudo rm -rf "$rel.tmp"; sudo cp -a "$tmp" "$rel.tmp"; rm -rf "$tmp"
     sudo chown -R stablecog:stablecog "$rel.tmp"
     sudo mv "$rel.tmp" "$rel"
@@ -313,12 +372,13 @@ cmd_deploy() {
     [ "$router" = 1 ] && swap_router
   fi
 
-  # keep the newest 5 releases and the venvs they use
+  # keep the newest 5 releases, any release a running model uses, and the venvs they use
+  keep=" $(releases_in_use | tr '\n' ' ') "
   for u in $(sudo ls -1t "$SC_HOME/releases" | tail -n +6); do
-    [ "$u" = "$short" ] || sudo rm -rf "$SC_HOME/releases/$u"
+    [ "$u" = "$short" ] || [[ $keep == *" $u "* ]] || sudo rm -rf "$SC_HOME/releases/$u"
   done
   for u in $(sudo ls -1 "$SC_HOME/venvs"); do
-    sudo find "$SC_HOME/releases" -maxdepth 2 -name venv -lname "*/$u" | grep -q . || sudo rm -rf "$SC_HOME/venvs/$u"
+    sudo find "$SC_HOME/releases" -maxdepth 2 -name 'venv*' -lname "*/$u" | grep -q . || sudo rm -rf "$SC_HOME/venvs/$u"
   done
 }
 

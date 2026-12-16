@@ -11,6 +11,9 @@ REGISTRY = {
     "kandinsky": ("modelserver.models.kandinsky", "Kandinsky22"),
     "upscaler": ("modelserver.models.upscaler", "AuraSRUpscaler"),
     "nomos2": ("modelserver.models.nomos", "Nomos2Upscaler"),
+    "zimage": ("modelserver.models.zimage", "ZImage"),
+    "ernie": ("modelserver.models.ernie", "ErnieImage"),
+    "ming": ("modelserver.models.ming", "MingImage"),  # own venv: requirements-ming.txt
 }
 
 

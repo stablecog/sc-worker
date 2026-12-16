@@ -5,6 +5,10 @@ torch==2.14.1+cu130
 diffusers==0.43.0
 transformers==5.27.1
 accelerate==1.16.0
+# fp8 weights for zimage and ernie (modelserver/fp8.py). The cu130 index above only has
+# x86_64 builds of torchao and uv takes a package from the first index that has it, so
+# point at PyPI's pure-Python 0.18.0 wheel directly.
+torchao @ https://files.pythonhosted.org/packages/c4/4d/485477bb8f05bd501016059c6d8abd742f830cb1b24ab7704e086c7cc35a/torchao-0.18.0-py3-none-any.whl#sha256=5c2b4485341bf28b7fed2c4fc95b9f298e209f41685350f067de85527a05585e
 safetensors==0.8.0
 sentencepiece==0.2.3
 protobuf==7.37.0

@@ -37,7 +37,8 @@ stops the old one first (that model's jobs wait meanwhile; nothing fails).
 
 Layout under `/home/stablecog/sc-worker`: `.env` (secrets, see `.env.example`),
 `models.conf` (`key=Name` per served model), `current -> releases/<sha>`
-(`app/`, `bin/sc-router`, `venv -> venvs/<requirements hash>`), `run/` (sockets),
+(`app/`, `bin/sc-router`, `venv -> venvs/<requirements hash>`, and `venv-<key>` for a model
+with its own `requirements-<key>.txt`), `run/` (sockets), `cache/inductor` (torch.compile cache),
 `hf/` (Hugging Face cache), `models/` (prepared models, e.g. `python -m modelserver.prepare sd3`).
 
 ## Models
@@ -50,6 +51,12 @@ Layout under `/home/stablecog/sc-worker`: `.env` (secrets, see `.env.example`),
 | kandinsky | Kandinsky 2.2 | |
 | nomos2 | Nomos2 | 4x upscaler, ~5 s for 1024 → 4096 |
 | upscaler | AuraSR | 4x upscaler, ~50 s for 1024 → 4096 (being retired) |
+| zimage | Z-Image Turbo | fp8 + torch.compile, 9 steps, ~6 s at 1024², ~17 GB (not enabled yet) |
+| ernie | ERNIE-Image Turbo | fp8 + torch.compile, 8 steps, no prompt enhancer, ~9 s, ~18.5 GB (not enabled yet) |
+| ming | Ming Image 0.2 | fp8 + torch.compile, 12 steps, renders ~1 MP and resizes, ~13 s, ~32 GB; own venv (`requirements-ming.txt`) (not enabled yet) |
+
+The fp8 models (`modelserver/fp8.py`) compile their transformer during warm-up, before the
+process reports ready: ~10 minutes with an empty compile cache, under 3 minutes with a warm one.
 
 Upscale jobs (`process_type` upscale, generate_and_upscale) name their upscaler in
 `input.upscale_model`, the `name_in_worker` of the upscale model in the database.
