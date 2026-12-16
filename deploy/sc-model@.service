@@ -16,6 +16,10 @@ EnvironmentFile=/home/stablecog/sc-worker/.env
 Environment=SC_HOME=/home/stablecog/sc-worker SC_RUN_DIR=/home/stablecog/sc-worker/run
 Environment=HF_HOME=/home/stablecog/sc-worker/hf HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO
 Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONUNBUFFERED=1
+# torch.compile (zimage, ernie, ming): two compile workers (each is a full Python process;
+# the default of one per core eats several GB next to production), and a compile cache
+# that survives reboots (cold compile ~10 min, warm 35-150 s)
+Environment=TORCHINDUCTOR_COMPILE_THREADS=2 TORCHINDUCTOR_CACHE_DIR=/home/stablecog/sc-worker/cache/inductor
 # CUDA on the GB10 only allocates from MemFree and does not reclaim page cache, so a
 # full page cache (downloads, earlier loads) makes a model fail to load with free RAM to spare.
 ExecStartPre=+/bin/sh -c "sync; echo 1 > /proc/sys/vm/drop_caches"

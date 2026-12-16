@@ -1,0 +1,29 @@
+# Ming Image 0.2 (model key "ming") runs in its own venv: its code needs older
+# transformers / diffusers / huggingface-hub / torchao than the main venv (newer
+# combinations break it). Versions as benchmarked on the Spark in December 2026.
+# sc-run starts a model in venv-<key> when the release has one, else in venv.
+#
+# The Ming-Image inference code isn't a Python package. scctl deploy checks it out at
+# this commit into <venv>/src/ming-image (changing the line rebuilds the venv):
+# sc-src: ming-image https://github.com/inclusionAI/Ming-Image 041945f5c36d20cbf0fc6debc0a810a747e19644
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130  # Ming's image processor imports it
+
+transformers==4.57.1
+diffusers==0.36.0
+accelerate==1.16.0
+# 0.14.1 from PyPI (the cu130 index only has x86_64 builds), pure-Python wheel
+torchao @ https://files.pythonhosted.org/packages/41/a7/b888635fbb6ae951cffd41e1318966cbed96ec762b4999815ab68269e23f/torchao-0.14.1-py3-none-any.whl#sha256=c9896e14531817bc2ca6847b3fe71c42592ab80a43628b36668b2d6d6713fb5b
+safetensors==0.8.0
+tokenizers==0.22.2
+sentencepiece==0.2.3
+huggingface-hub==0.34.0
+hf-xet==1.8.2
+
+# modelserver itself
+numpy==2.5.4
+Pillow==13.0.0
+requests
+pydantic==2.14.4
+python-logging-loki==0.3.1
