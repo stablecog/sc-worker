@@ -16,6 +16,9 @@ EnvironmentFile=/home/stablecog/sc-worker/.env
 Environment=SC_HOME=/home/stablecog/sc-worker SC_RUN_DIR=/home/stablecog/sc-worker/run
 Environment=HF_HOME=/home/stablecog/sc-worker/hf HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO
 Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONUNBUFFERED=1
+# CUDA on the GB10 only allocates from MemFree and does not reclaim page cache, so a
+# full page cache (downloads, earlier loads) makes a model fail to load with free RAM to spare.
+ExecStartPre=+/bin/sh -c "sync; echo 1 > /proc/sys/vm/drop_caches"
 ExecStart=/home/stablecog/sc-worker/bin/sc-run model %i
 TimeoutStartSec=1800
 # SIGTERM: the socket goes away at once, the running job finishes, then it exits

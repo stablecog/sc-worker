@@ -73,10 +73,10 @@ class Server:
         self.stopping = True
         self.path.unlink(missing_ok=True)
         sd_notify("STOPPING=1")
-        log.info("🟡 Stopping: finishing the current job")
+        log.info("🟡 Stopping model %s (%s): finishing the current job", self.model.name, self.slot)
         with self.idle:
             self.idle.wait_for(lambda: self.inflight == 0)
-        log.info("🔴 Stopped")
+        log.info("🔴 Stopped model %s (%s); the router and other models keep running", self.model.name, self.slot)
         logging.shutdown()
         os._exit(0)
 
