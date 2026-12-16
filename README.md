@@ -3,7 +3,7 @@
 Stablecog's image worker, running natively under systemd on a DGX Spark.
 
 ```
-RabbitMQ ──> sc-router@a ──unix sockets──> sc-model@flux-a, sc-model@sd3-a, ...
+RabbitMQ ──> sc-router@a ──unix sockets──> sc-model@ming-a, sc-model@zimage-a, ...
               (Rust)                        (Python, one model each)
                 └── S3 uploads, webhooks, Loki
 ```
@@ -45,18 +45,25 @@ with its own `requirements-<key>.txt`), `run/` (sockets), `cache/inductor` (torc
 
 | key | input.model | notes |
 | --- | --- | --- |
-| flux | FLUX.1 | FLUX.1-schnell, bf16, max 4 steps |
-| sd3 | Stable Diffusion 3 | prepared once from the single-file checkpoint |
-| ssd1b | SSD-1B | with the SDXL refiner |
-| kandinsky | Kandinsky 2.2 | |
+| ming | Ming Image 0.2 | fp8 + torch.compile, 12 steps, ~13 s at 1024², ~27 GB; own venv (`requirements-ming.txt`) |
+| zimage | Z-Image Turbo | fp8 + torch.compile, 9 steps, ~6 s at 1024², ~14 GB |
+| ernie | ERNIE-Image Turbo | fp8 + torch.compile, 8 steps, no prompt enhancer, ~9 s, ~15 GB |
 | nomos2 | Nomos2 | 4x upscaler, ~5 s for 1024 → 4096 |
-| upscaler | AuraSR | 4x upscaler, ~50 s for 1024 → 4096 (being retired) |
-| zimage | Z-Image Turbo | fp8 + torch.compile, 9 steps, ~6 s at 1024², ~17 GB (not enabled yet) |
-| ernie | ERNIE-Image Turbo | fp8 + torch.compile, 8 steps, no prompt enhancer, ~9 s, ~18.5 GB (not enabled yet) |
-| ming | Ming Image 0.2 | fp8 + torch.compile, 12 steps, renders ~1 MP and resizes, ~13 s, ~32 GB; own venv (`requirements-ming.txt`) (not enabled yet) |
+
+Retired (code kept, not in models.conf since 2026-12-16): flux (FLUX.1), sd3 (Stable
+Diffusion 3), ssd1b (SSD-1B), kandinsky (Kandinsky 2.2), upscaler (AuraSR).
 
 The fp8 models (`modelserver/fp8.py`) compile their transformer during warm-up, before the
-process reports ready: ~10 minutes with an empty compile cache, under 3 minutes with a warm one.
+process reports ready, so no job waits for a compile:
+
+- **Sizes.** sc-go snaps every generation to 9 sizes (`shared.GENERATE_SIZES` there), and
+  `fp8.WARMUP_SIZES` warms exactly those. Keep the two lists the same: a size outside the
+  warm-up makes the first job at it recompile (80-300 s for Ming).
+- **Prompt lengths.** The DiTs pad the caption and the image tokens to multiples of 32 and
+  branch on whether padding was needed, so each has a graph per combination. The warm-up
+  picks a prompt of each caption kind (Z-Image and Ming probe the caption length).
+- **Time.** ~10-15 minutes per model with an empty compile cache; with the cache
+  (`cache/inductor`, kept across restarts) ERNIE and Z-Image take ~4 minutes, Ming ~6.5.
 
 Upscale jobs (`process_type` upscale, generate_and_upscale) name their upscaler in
 `input.upscale_model`, the `name_in_worker` of the upscale model in the database.
