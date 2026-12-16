@@ -121,8 +121,47 @@ class MingImage(Model):
         self.model = model
         model.diffusion_loss.train_model.transformer.compile(fullgraph=False, dynamic=True)
 
+    def _caption_len(self, prompt: str) -> int:
+        """Caption tokens the DiT gets for a prompt (MLLM output plus its direct-VLM states).
+        Runs only the MLLM: the generator's sample() records the lengths and stops the job."""
+        gen = self.model.diffusion_loss
+        seen: list[int] = []
+
+        class _Stop(Exception):
+            pass
+
+        def probe(encoder_hidden_states=None, *a, extra_vit_input=None, directvlm_hidden_states=None, **kw):
+            n = 0
+            if encoder_hidden_states is not None:
+                n += encoder_hidden_states.shape[-2]
+                if extra_vit_input is not None:
+                    n += extra_vit_input.shape[-2]
+            if directvlm_hidden_states is not None:
+                n += directvlm_hidden_states.shape[-2]
+            seen.append(n)
+            raise _Stop
+
+        gen.sample = probe
+        try:
+            self._render(prompt, 1024, 1024, 1)
+        except _Stop:
+            pass
+        finally:
+            del gen.sample
+        return seen[0]
+
     def warmup(self) -> None:
-        fp8.warm(lambda p, w, h: self._render(p, w, h, 1), WARMUP_PROMPTS)
+        # The compiled DiT pads its caption and its image tokens to multiples of 32 and
+        # branches on whether padding was needed, so it has one graph per combination. Warm
+        # a prompt of each caption kind at every served size, so no job ever compiles.
+        words = "a quiet mountain lake at dawn with pine trees mist soft light birds reeds stones".split()
+        prompts: dict[bool, str] = {}
+        for p in WARMUP_PROMPTS + [" ".join((words * 8)[:n]) for n in range(3, 90)]:
+            prompts.setdefault(self._caption_len(p) % 32 == 0, p)
+            if len(prompts) == 2:
+                break
+        log.info("Warm-up prompts by caption kind: %s", {k: len(v) for k, v in prompts.items()})
+        fp8.warm(lambda p, w, h: self._render(p, w, h, 1), prompts.values())
 
     def _render(self, prompt: str, width: int, height: int, seed: int) -> Image.Image:
         return self.infer.run_generation(

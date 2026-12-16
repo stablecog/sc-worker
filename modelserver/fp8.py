@@ -30,9 +30,22 @@ from safetensors import safe_open
 
 log = logging.getLogger(__name__)
 
-# One square and one non-square size: with dynamic shapes these two cover every other
-# size (0 recompiles over all 21 website sizes in the benchmarks).
-WARMUP_SIZES = [(1024, 1024), (608, 912)]
+# The sizes generations run at: sc-go snaps every request to one of these
+# (shared.GENERATE_SIZES there; keep the two lists the same). Warming each one means no
+# job waits for a recompile: in production Ming recompiled at 896x1120 and 1280x720
+# (80-115 s jobs) after a warm-up at only 1024x1024 and 608x912. A size that doesn't
+# recompile costs one image per warm-up prompt.
+WARMUP_SIZES = [
+    (1024, 1024),  # 1:1
+    (896, 1120),  # 4:5
+    (1120, 896),  # 5:4
+    (832, 1248),  # 2:3
+    (1248, 832),  # 3:2
+    (720, 1280),  # 9:16
+    (1280, 720),  # 16:9
+    (640, 1536),  # 1:2.4
+    (1536, 640),  # 2.4:1
+]
 
 
 def setup_compile() -> None:
