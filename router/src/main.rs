@@ -147,12 +147,12 @@ async fn main() -> Result<()> {
         _ = tokio::signal::ctrl_c() => {}
     }
     sd_notify("STOPPING=1");
-    tracing::info!("🟡 Stopping: no new jobs, finishing the running one");
+    tracing::info!("🟡 Stopping router: no new jobs, finishing the running one");
     state.stopping.store(true, Ordering::SeqCst);
     let _ = stop_tx.send(true);
     state.wake.notify_waiters();
     consumer.await?;
-    tracing::info!("🔴 Stopped");
+    tracing::info!("🔴 Router stopped");
     tokio::time::sleep(Duration::from_millis(1500)).await; // let the last log lines reach Loki
     Ok(())
 }
