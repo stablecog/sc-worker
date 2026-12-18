@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 REPO = "Tongyi-MAI/Z-Image-Turbo"
 STEPS = 9
-DEFAULT_STRENGTH = 0.5  # sc-go's DEFAULT_GENERATE_PROMPT_STRENGTH
+DEFAULT_STRENGTH = 0.7  # sc-go sends one always; this matches its Z-Image default
 MIN_STRENGTH = 0.1  # 0 would leave no steps to run
 GROUPS = r"^(layers|noise_refiner|context_refiner)\.\d+\."
 
