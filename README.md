@@ -47,7 +47,7 @@ with its own `requirements-<key>.txt`), `run/` (sockets), `cache/inductor` (torc
 | --- | --- | --- |
 | ming | Ming Image 0.2 | fp8 + torch.compile, 12 steps, ~13 s at 1024², ~27 GB; own venv (`requirements-ming.txt`) |
 | zimage | Z-Image Turbo | fp8 + torch.compile, 9 steps, ~6 s at 1024², ~14 GB; image to image (init_image_url, prompt_strength) 2-6 s |
-| ernie | ERNIE-Image Turbo | fp8 + torch.compile, 8 steps, no prompt enhancer, ~9 s, ~15 GB |
+| ernie | ERNIE-Image Turbo | fp8 + torch.compile, 8 steps, no prompt enhancer, ~9 s, ~15 GB; image to image (hand-built, see ernie.py) 5-8 s |
 | nomos2 | Nomos2 | 4x upscaler, ~5 s for 1024 → 4096 |
 
 Retired (code kept, not in models.conf since 2026-12-16): flux (FLUX.1), sd3 (Stable
